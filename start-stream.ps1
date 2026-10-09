@@ -1,326 +1,356 @@
 ﻿# ==============================================================================
-# DJI Low-Latency Stream Hub - Script de Inicialização Automatizada
+# DJI Low-Latency Stream Hub - Automated Startup Script
 # OS: Windows (PowerShell 5.1+)
+#
+# USAGE:
+#   Normal (auto-detects router mode):
+#     .\start-stream.ps1
+#
+#   Force Router Mode (Huawei B310s - bypasses Hotspot, no UAC needed):
+#     .\start-stream.ps1 -RouterMode
+#
+#   Headless / Antigravity IDE (no browser, no ReadKey wait):
+#     .\start-stream.ps1 -RouterMode -Headless
 # ==============================================================================
 
-# Configurações de codificação para caracteres especiais em Português
+param(
+    [switch]$RouterMode,
+    [switch]$Headless
+)
+
 $OutputEncoding = [System.Text.Encoding]::UTF8
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
 Clear-Host
-Write-Host " ┌────────────────────────────────────────────────────────────┐" -ForegroundColor Cyan
-Write-Host " │              DJI STREAM HUB - LATÊNCIA ULTRA-BAIXA         │" -ForegroundColor White
-Write-Host " │  Sistema Local de Transmissão de Alta Performance para DJI │" -ForegroundColor Gray
-Write-Host " └────────────────────────────────────────────────────────────┘" -ForegroundColor Cyan
-Write-Host "   [⚙] Inicializando ecossistema de streaming..." -ForegroundColor Gray
+
+Write-Host " +------------------------------------------------------------+" -ForegroundColor Cyan
+Write-Host " |              DJI STREAM HUB - ULTRA-LOW LATENCY            |" -ForegroundColor White
+Write-Host " |     Huawei B310s Router Mode  |  Local Network Streaming   |" -ForegroundColor Gray
+Write-Host " +------------------------------------------------------------+" -ForegroundColor Cyan
+Write-Host "   [*] Initializing streaming ecosystem..." -ForegroundColor Gray
 
 # ------------------------------------------------------------------------------
-# 0. CONFIGURAÇÃO AUTOMÁTICA DO HOTSPOT MÓVEL (Se rodar como Administrador)
+# AUTO-DETECT ROUTER MODE
+# If the PC is on a 192.168.8.x subnet (Huawei B310s default), automatically
+# enable RouterMode to skip the Windows Hotspot code entirely.
 # ------------------------------------------------------------------------------
-$isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-
-if ($isAdmin) {
-    Write-Host "`n  📶 [Hotspot] Configurando rede Wi-Fi local..." -ForegroundColor Cyan
-    try {
-        [void][Windows.Networking.Connectivity.NetworkInformation, Windows.Networking.Connectivity, ContentType=WindowsRuntime]
-        [void][Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager, Windows.Networking.NetworkOperators, ContentType=WindowsRuntime]
-        
-        $profile = [Windows.Networking.Connectivity.NetworkInformation]::GetInternetConnectionProfile()
-        if ($null -ne $profile) {
-            $manager = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager]::CreateFromConnectionProfile($profile)
-            
-            # Configura SSID e Senha Padrão
-            $config = $manager.GetCurrentAccessPointConfiguration()
-            $config.Ssid = "DJI-Stream-Hub"
-            $config.Passphrase = "djidrone123"
-            
-            $asyncOp = $manager.ConfigureAccessPointAsync($config)
-            while ($asyncOp.Status -eq "Started" -or $asyncOp.Status -eq 0) { Start-Sleep -Milliseconds 100 }
-            Write-Host "     ✔ Rede Wi-Fi definida: SSID 'DJI-Stream-Hub' | Senha 'djidrone123'" -ForegroundColor Green
-            
-            # Liga o Hotspot se estiver desligado
-            if ($manager.TetheringOperationalState -ne 1) {
-                Write-Host "     ⚙ Ativando transmissor Wi-Fi do Hotspot..." -ForegroundColor Gray
-                $null = $manager.StartTetheringAsync()
-                $attempts = 0
-                while ($manager.TetheringOperationalState -ne 1 -and $attempts -lt 50) {
-                    Start-Sleep -Milliseconds 100
-                    $attempts++
-                }
-            }
-            
-            if ($manager.TetheringOperationalState -eq 1) {
-                Write-Host "     ✔ Hotspot Móvel ATIVADO e pronto para conexões!" -ForegroundColor Green
-            } else {
-                Write-Host "     ⚠ O Hotspot está em inicialização. Pode levar alguns segundos..." -ForegroundColor Yellow
-            }
-        } else {
-            Write-Host "     ⚠ Nenhuma conexão de Internet ativa encontrada para compartilhar no Hotspot." -ForegroundColor Yellow
-        }
-    } catch {
-        Write-Host "     ⚠ Falha ao ativar Hotspot via código: $_" -ForegroundColor Yellow
+if (-not $RouterMode) {
+    $huaweiCheck = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object {
+        $_.IPAddress -like "192.168.8.*" -and
+        $_.IPAddress -notlike "127.*"
     }
-} else {
-    Write-Host "`n  💡 [Dica] Execute o aplicativo como Administrador para configurar e" -ForegroundColor Gray
-    Write-Host "     ligar o Hotspot ('DJI-Stream-Hub' / 'djidrone123') automaticamente!" -ForegroundColor Gray
+    if ($huaweiCheck) {
+        $RouterMode = $true
+        Write-Host "`n  [AUTO] Huawei B310s subnet (192.168.8.x) detected -- enabling Router Mode." -ForegroundColor Cyan
+    }
 }
 
 # ------------------------------------------------------------------------------
-# 1. DETECÇÃO INTELIGENTE DE IP LOCAL
+# 0. HOTSPOT SETUP (Only when NOT in RouterMode)
 # ------------------------------------------------------------------------------
-Write-Host "`n  [1/5] 🔍 Detectando adaptadores de rede ativos..." -ForegroundColor Gray
+if (-not $RouterMode) {
+    $isAdmin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 
-# Obtém interfaces ativas com IPv4 (filtrando adaptadores virtuais para evitar IPs falsos)
-$interfaces = Get-NetIPAddress -AddressFamily IPv4 | Where-Object { 
-    $_.IPAddress -notlike "127.*" -and 
-    $_.IPAddress -notlike "169.254.*" -and 
+    if ($isAdmin) {
+        Write-Host "`n  [Hotspot] Configuring local Wi-Fi network..." -ForegroundColor Cyan
+        try {
+            [void][Windows.Networking.Connectivity.NetworkInformation, Windows.Networking.Connectivity, ContentType=WindowsRuntime]
+            [void][Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager, Windows.Networking.NetworkOperators, ContentType=WindowsRuntime]
+
+            $profile = [Windows.Networking.Connectivity.NetworkInformation]::GetInternetConnectionProfile()
+            if ($null -ne $profile) {
+                $manager = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager]::CreateFromConnectionProfile($profile)
+                $config = $manager.GetCurrentAccessPointConfiguration()
+                $config.Ssid = "DJI-Stream-Hub"
+                $config.Passphrase = "djidrone123"
+                $asyncOp = $manager.ConfigureAccessPointAsync($config)
+                while ($asyncOp.Status -eq "Started" -or $asyncOp.Status -eq 0) { Start-Sleep -Milliseconds 100 }
+                Write-Host "     [OK] Wi-Fi set: SSID 'DJI-Stream-Hub' | Password 'djidrone123'" -ForegroundColor Green
+
+                if ($manager.TetheringOperationalState -ne 1) {
+                    $null = $manager.StartTetheringAsync()
+                    $attempts = 0
+                    while ($manager.TetheringOperationalState -ne 1 -and $attempts -lt 50) {
+                        Start-Sleep -Milliseconds 100
+                        $attempts++
+                    }
+                }
+
+                if ($manager.TetheringOperationalState -eq 1) {
+                    Write-Host "     [OK] Mobile Hotspot ACTIVE and ready!" -ForegroundColor Green
+                } else {
+                    Write-Host "     [!!] Hotspot starting up. May take a few seconds..." -ForegroundColor Yellow
+                }
+            } else {
+                Write-Host "     [!!] No active internet connection found to share via Hotspot." -ForegroundColor Yellow
+            }
+        } catch {
+            Write-Host "     [!!] Failed to activate Hotspot: $_" -ForegroundColor Yellow
+        }
+    } else {
+        Write-Host "`n  [TIP] Run as Administrator to auto-configure the Hotspot." -ForegroundColor Gray
+    }
+} else {
+    Write-Host "`n  [OK] Router Mode: Windows Hotspot skipped. Using Huawei B310s network." -ForegroundColor Green
+}
+
+# ------------------------------------------------------------------------------
+# 1. SMART IP AUTO-DETECTION
+#    Priority: 1) Huawei B310s (192.168.8.x)  2) Hotspot (192.168.137.x)
+#              3) Wi-Fi  4) Ethernet  5) Fallback
+# ------------------------------------------------------------------------------
+Write-Host "`n  [1/5] Detecting active network adapters..." -ForegroundColor Gray
+
+$interfaces = Get-NetIPAddress -AddressFamily IPv4 | Where-Object {
+    $_.IPAddress -notlike "127.*" -and
+    $_.IPAddress -notlike "169.254.*" -and
     $_.InterfaceAlias -notlike "*Loopback*" -and
     $_.InterfaceAlias -notlike "*vEthernet*" -and
     $_.InterfaceAlias -notlike "*WSL*" -and
     $_.InterfaceAlias -notlike "*Virtual*" -and
     $_.InterfaceAlias -notlike "*VPN*" -and
     $_.InterfaceAlias -notlike "*Bluetooth*" -and
-    $_.InterfaceAlias -notlike "*Surfshark*"
+    $_.InterfaceAlias -notlike "*Surfshark*" -and
+    $_.InterfaceAlias -notlike "*Wi-Fi Direct*" -and
+    $_.InterfaceAlias -notlike "*Hotspot*"
 }
 
 if ($interfaces.Count -eq 0) {
-    Write-Host "`n  [ERRO] Nenhum adaptador de rede ativo encontrado!" -ForegroundColor Red
-    Write-Host "  Verifique se o Wi-Fi ou o Hotspot estão ligados." -ForegroundColor Red
-    Read-Host "  Pressione Enter para sair..."
-    exit
+    Write-Host "`n  [ERROR] No active network adapter found!" -ForegroundColor Red
+    if (-not $Headless) { Read-Host "  Press Enter to exit..." }
+    exit 1
 }
 
-# Escolha inteligente da rede: 
-# Prioriza 1: Hotspot Móvel do Windows (Microsoft Wi-Fi Direct - geralmente começa com 192.168.137.x)
-# Prioriza 2: Wi-Fi Convencional
-# Prioriza 3: Ethernet
 $selectedIp = $null
 $selectedInterfaceName = ""
 
-# Procura hotspot (geralmente rede 192.168.137.x ou Wi-Fi Direct)
+# Priority 1: Huawei B310s subnet (192.168.8.x)
 foreach ($if in $interfaces) {
-    if ($if.IPAddress -like "192.168.137.*" -or $if.InterfaceAlias -like "*Wi-Fi Direct*" -or $if.InterfaceAlias -like "*Hotspot*") {
+    if ($if.IPAddress -like "192.168.8.*") {
         $selectedIp = $if.IPAddress
-        $selectedInterfaceName = $if.InterfaceAlias + " (Hotspot Móvel)"
+        $selectedInterfaceName = $if.InterfaceAlias + " (Huawei B310s Router)"
         break
     }
 }
 
-# Se não encontrou Hotspot, pega a primeira interface Wi-Fi ativa
+# Priority 2: Windows Hotspot (192.168.137.x)
 if ($null -eq $selectedIp) {
     foreach ($if in $interfaces) {
-        if ($if.InterfaceAlias -like "*Wi-Fi*" -or $if.InterfaceAlias -like "*Wireless*") {
+        if ($if.IPAddress -like "192.168.137.*") {
             $selectedIp = $if.IPAddress
-            $selectedInterfaceName = $if.InterfaceAlias + " (Wi-Fi Local)"
+            $selectedInterfaceName = $if.InterfaceAlias + " (Windows Hotspot)"
             break
         }
     }
 }
 
-# Se ainda não encontrou, pega o primeiro IP ativo disponível
+# Priority 3: Wi-Fi
 if ($null -eq $selectedIp) {
-    $selectedIp = $interfaces[0].IPAddress
-    $selectedInterfaceName = $interfaces[0].InterfaceAlias
+    foreach ($if in $interfaces) {
+        if ($if.InterfaceAlias -like "*Wi-Fi*" -or $if.InterfaceAlias -like "*Wireless*" -or $if.InterfaceAlias -like "*WLAN*") {
+            $selectedIp = $if.IPAddress
+            $selectedInterfaceName = $if.InterfaceAlias + " (Wi-Fi)"
+            break
+        }
+    }
 }
 
-Write-Host "     ✔ Interface ativa: $selectedInterfaceName" -ForegroundColor Green
-Write-Host "     ✔ Endereço IP local: $selectedIp" -ForegroundColor Green
+# Priority 4: Ethernet
+if ($null -eq $selectedIp) {
+    foreach ($if in $interfaces) {
+        if ($if.InterfaceAlias -like "*Ethernet*" -or $if.InterfaceAlias -like "*LAN*") {
+            $selectedIp = $if.IPAddress
+            $selectedInterfaceName = $if.InterfaceAlias + " (Ethernet)"
+            break
+        }
+    }
+}
+
+# Priority 5: Fallback
+if ($null -eq $selectedIp) {
+    $selectedIp = $interfaces[0].IPAddress
+    $selectedInterfaceName = $interfaces[0].InterfaceAlias + " (Fallback)"
+}
+
+Write-Host "     [OK] Interface : $selectedInterfaceName" -ForegroundColor Green
+Write-Host "     [OK] IP Address: $selectedIp" -ForegroundColor Green
+
+if ($RouterMode -and $selectedIp -notlike "192.168.8.*") {
+    Write-Host "     [!!] Router Mode active but no 192.168.8.x IP detected. Ensure PC is on the Huawei B310s network." -ForegroundColor Yellow
+}
 
 # ------------------------------------------------------------------------------
-# 2. DOWNLOAD E INSTALAÇÃO DO MEDIAMTX (Se necessário)
+# 2. MEDIAMTX DOWNLOAD AND INSTALLATION
 # ------------------------------------------------------------------------------
-Write-Host "`n  [2/5] 📦 Verificando servidor de mídia (MediaMTX)..." -ForegroundColor Gray
+Write-Host "`n  [2/5] Checking media server (MediaMTX)..." -ForegroundColor Gray
 $executableName = "mediamtx.exe"
 $zipName = "mediamtx_windows_amd64.zip"
 
 if (Test-Path $executableName) {
-    Write-Host "     ✔ Servidor MediaMTX localizado e pronto para execução." -ForegroundColor Green
+    Write-Host "     [OK] MediaMTX located and ready." -ForegroundColor Green
 } else {
-    Write-Host "     ⚙ MediaMTX não encontrado. Iniciando instalação automática..." -ForegroundColor Cyan
-    
-    # Versão estável padrão caso a API falhe
+    Write-Host "     [..] MediaMTX not found. Starting auto-install..." -ForegroundColor Cyan
     $defaultVersion = "v1.9.0"
     $zipUrl = "https://github.com/bluenviron/mediamtx/releases/download/v1.9.0/mediamtx_v1.9.0_windows_amd64.zip"
-    
+
     try {
-        Write-Host "     Buscando última versão no repositório oficial..." -ForegroundColor Gray
-        # Configura protocolo TLS seguro
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        
         $releaseInfo = Invoke-RestMethod -Uri "https://api.github.com/repos/bluenviron/mediamtx/releases/latest" -UseBasicParsing
         if ($releaseInfo -and $releaseInfo.tag_name) {
             $latestVersion = $releaseInfo.tag_name
             $zipUrl = "https://github.com/bluenviron/mediamtx/releases/download/$latestVersion/mediamtx_${latestVersion}_windows_amd64.zip"
-            Write-Host "     -> Última versão estável: $latestVersion" -ForegroundColor Gray
+            Write-Host "     -> Latest version: $latestVersion" -ForegroundColor Gray
         }
     } catch {
-        Write-Host "     -> Falha ao consultar API do GitHub. Usando versão estável: $defaultVersion" -ForegroundColor Yellow
+        Write-Host "     -> GitHub API failed. Using fallback: $defaultVersion" -ForegroundColor Yellow
     }
 
-    Write-Host "     Baixando pacote do MediaMTX..." -ForegroundColor Gray
     try {
-        # Faz o download de forma otimizada
         $webClient = New-Object System.Net.WebClient
         $webClient.DownloadFile($zipUrl, $zipName)
-        Write-Host "     ✔ Download concluído com sucesso!" -ForegroundColor Green
-        
-        Write-Host "     Extraindo arquivos do zip..." -ForegroundColor Gray
-        # Extrai silenciosamente
         Expand-Archive -Path $zipName -DestinationPath "." -Force
-        
-        # Limpa o arquivo zip baixado
         Remove-Item $zipName -Force
-        Write-Host "     ✔ Instalação concluída com sucesso!" -ForegroundColor Green
+        Write-Host "     [OK] MediaMTX installed successfully!" -ForegroundColor Green
     } catch {
-        Write-Host "`n  [ERRO CRÍTICO] Falha ao baixar ou extrair o MediaMTX!" -ForegroundColor Red
-        Write-Host "  Detalhes: $_" -ForegroundColor Red
-        Write-Host "  Por favor, verifique sua conexão com a internet e tente novamente." -ForegroundColor Red
-        Read-Host "  Pressione Enter para sair..."
-        exit
+        Write-Host "`n  [CRITICAL ERROR] Failed to download/extract MediaMTX: $_" -ForegroundColor Red
+        if (-not $Headless) { Read-Host "  Press Enter to exit..." }
+        exit 1
     }
 }
 
 # ------------------------------------------------------------------------------
-# 3. CONFIGURAÇÃO DINÂMICA DO SERVIDOR
+# 3. DYNAMIC SERVER CONFIGURATION
 # ------------------------------------------------------------------------------
-Write-Host "`n  [3/5] ⚙ Otimizando parâmetros de streaming..." -ForegroundColor Gray
+Write-Host "`n  [3/5] Optimizing streaming parameters..." -ForegroundColor Gray
 
 $templatePath = "mediamtx_template.yml"
 $configPath = "mediamtx.yml"
 
 if (Test-Path $templatePath) {
-    # Copia o template otimizado para o arquivo de execução padrão do MediaMTX
     Copy-Item $templatePath $configPath -Force
-    Write-Host "     ✔ Configurações de latência ultrabaixa aplicadas com sucesso." -ForegroundColor Green
+    Write-Host "     [OK] Ultra-low latency config applied." -ForegroundColor Green
 } else {
-    Write-Host "     ⚠ Template 'mediamtx_template.yml' não encontrado. Usando padrões nativos." -ForegroundColor Yellow
+    Write-Host "     [!!] mediamtx_template.yml not found. Using native defaults." -ForegroundColor Yellow
 }
 
-# Grava dinamicamente o config.js com as variáveis do IP local
 $timestamp = Get-Date -Format "dd/MM/yyyy HH:mm:ss"
+$networkMode = if ($RouterMode) { "router" } else { "hotspot" }
 $configJsContent = @"
-// Configuração gerada dinamicamente pelo script de inicialização do Windows
+// Dynamically generated by DJI Stream Hub startup script
+// Mode: $networkMode  |  Generated: $timestamp
 const STREAM_CONFIG = {
   pcName: "$env:COMPUTERNAME",
   localIp: "$selectedIp",
+  networkMode: "$networkMode",
+  routerSubnet: "192.168.8.x",
   streamPath: "live/drone",
   rtmpPort: 1935,
   rtspPort: 8554,
   webrtcPort: 8889,
+  apiPort: 9997,
   generatedAt: "$timestamp"
 };
 "@
 
 $configJsContent | Out-File -FilePath "config.js" -Encoding utf8 -Force
-Write-Host "     ✔ Configurações dinâmicas do Painel Web geradas para o IP: $selectedIp" -ForegroundColor Green
+Write-Host "     [OK] Dashboard config written for IP: $selectedIp  [Mode: $networkMode]" -ForegroundColor Green
 
 # ------------------------------------------------------------------------------
-# 4. INICIALIZAÇÃO E ABERTURA DO PAINEL
+# 4. SERVER STARTUP
 # ------------------------------------------------------------------------------
-Write-Host "`n  [4/5] 🚀 Inicializando servidor MediaMTX em segundo plano..." -ForegroundColor Gray
+Write-Host "`n  [4/5] Launching MediaMTX in background..." -ForegroundColor Gray
 
-# Verifica se a porta RTMP (1935) já está sendo utilizada
 $portCheck = Get-NetTCPConnection -LocalPort 1935 -ErrorAction SilentlyContinue
 if ($portCheck) {
-    Write-Host "`n  [⚙] Porta 1935 (RTMP) em uso. Tentando liberar automaticamente..." -ForegroundColor Yellow
-    
-    # Obtém os PIDs exclusivos que estão utilizando a porta
+    Write-Host "`n  [..] Port 1935 (RTMP) in use. Attempting to free..." -ForegroundColor Yellow
     $pids = $portCheck.OwningProcess | Select-Object -Unique
-    
     foreach ($targetPid in $pids) {
         if ($targetPid -gt 0) {
             try {
                 $proc = Get-Process -Id $targetPid -ErrorAction SilentlyContinue
                 if ($proc) {
-                    $procName = $proc.Name
-                    Write-Host "     ⚙ Encerrando processo '$procName' (PID: $targetPid) para liberar a porta..." -ForegroundColor Gray
+                    Write-Host "     [..] Killing '$($proc.Name)' (PID: $targetPid)..." -ForegroundColor Gray
                     Stop-Process -Id $targetPid -Force -ErrorAction SilentlyContinue
                 }
             } catch {
-                Write-Host "     ⚠ Falha ao encerrar o processo PID $($targetPid): $_" -ForegroundColor Yellow
+                Write-Host "     [!!] Failed to kill PID $($targetPid): $_" -ForegroundColor Yellow
             }
         }
     }
-    
-    # Aguarda a liberação dos sockets pelo sistema operacional
     Start-Sleep -Seconds 2
-    
-    # Re-verifica a porta 1935
     $portCheckAfter = Get-NetTCPConnection -LocalPort 1935 -ErrorAction SilentlyContinue
     if ($portCheckAfter) {
-        Write-Host "`n  [ERRO CRÍTICO] A porta 1935 (RTMP) continua ocupada e não pôde ser liberada!" -ForegroundColor Red
-        Write-Host "  Por favor, encerre manualmente o aplicativo na porta 1935 e reinicie o Hub." -ForegroundColor Red
-        Read-Host "  Pressione Enter para sair..."
-        exit
+        Write-Host "`n  [ERROR] Port 1935 still occupied! Kill the process manually and retry." -ForegroundColor Red
+        if (-not $Headless) { Read-Host "  Press Enter to exit..." }
+        exit 1
     } else {
-        Write-Host "     ✔ Porta 1935 liberada com sucesso e pronta para uso!" -ForegroundColor Green
+        Write-Host "     [OK] Port 1935 freed." -ForegroundColor Green
     }
 }
 
-# Inicia o executável com janela totalmente oculta para ter apenas um terminal visível
 try {
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = ".\mediamtx.exe"
     $psi.CreateNoWindow = $true
     $psi.UseShellExecute = $false
     $serverProcess = [System.Diagnostics.Process]::Start($psi)
-    Write-Host "     ✔ Servidor ativo (Processo ID: $($serverProcess.Id) | Porta RTMP: 1935 | WebRTC: 8889)" -ForegroundColor Green
+
+    # Save PID for the stop script
+    $serverProcess.Id | Out-File -FilePath "mediamtx.pid" -Encoding ascii -Force
+
+    Write-Host "     [OK] Server active (PID: $($serverProcess.Id) | RTMP: 1935 | WebRTC: 8889 | API: 9997)" -ForegroundColor Green
 } catch {
-    Write-Host "`n  [ERRO CRÍTICO] Falha ao executar mediamtx.exe!" -ForegroundColor Red
-    Write-Host "  Detalhes: $_" -ForegroundColor Red
-    Read-Host "  Pressione Enter para sair..."
-    exit
+    Write-Host "`n  [CRITICAL ERROR] Failed to start mediamtx.exe: $_" -ForegroundColor Red
+    if (-not $Headless) { Read-Host "  Press Enter to exit..." }
+    exit 1
 }
 
-# Aguarda o servidor subir
 Start-Sleep -Seconds 1
 
-Write-Host "`n  [5/5] 🖥️ Abrindo Painel de Controle DJI Stream Hub..." -ForegroundColor Gray
-try {
-    Start-Process "dashboard.html"
-    Write-Host "     ✔ Painel carregado com sucesso no navegador padrão!" -ForegroundColor Green
-} catch {
-    Write-Host "     ⚠ Não foi possível abrir automaticamente. Abra o arquivo 'dashboard.html' manualmente." -ForegroundColor Yellow
-}
-
-# ------------------------------------------------------------------------------
-# 5. GERENCIAMENTO DE CICLO DE VIDA (Graceful Shutdown)
-# ------------------------------------------------------------------------------
-Write-Host "`n ┌────────────────────────────────────────────────────────────┐" -ForegroundColor Cyan
-Write-Host " │                 CONEXÃO PRONTA E ATIVA!                    │" -ForegroundColor Green
-Write-Host " ├────────────────────────────────────────────────────────────┤" -ForegroundColor Cyan
-Write-Host " │                                                            │" -ForegroundColor White
-Write-Host " │  1. No aplicativo DJI Fly no seu dispositivo móvel,        │" -ForegroundColor White
-Write-Host " │     vá em: Configurações -> Transmissão -> Transmitir      │" -ForegroundColor White
-Write-Host " │                                                            │" -ForegroundColor White
-Write-Host " │  2. Cole a URL de RTMP abaixo exatamente como descrita:     │" -ForegroundColor White
-Write-Host " │                                                            │" -ForegroundColor White
-Write-Host " │     " -NoNewline -ForegroundColor White
-Write-Host "rtmp://${selectedIp}:1935/live/drone" -ForegroundColor Yellow -NoNewline
-# Pad with spaces to fit the box border
-$paddingLength = 55 - ("rtmp://${selectedIp}:1935/live/drone").Length
-if ($paddingLength -gt 0) {
-    Write-Host (" " * $paddingLength) -NoNewline
-}
-Write-Host "│" -ForegroundColor Cyan
-Write-Host " │                                                            │" -ForegroundColor White
-Write-Host " ├────────────────────────────────────────────────────────────┤" -ForegroundColor Cyan
-Write-Host " │  [i] Mantenha esta janela aberta enquanto voa.             │" -ForegroundColor Gray
-Write-Host " │  [x] Pressione QUALQUER TECLA para fechar com segurança.    │" -ForegroundColor Gray
-Write-Host " └────────────────────────────────────────────────────────────┘" -ForegroundColor Cyan
-
-# Aguarda qualquer entrada do usuário no console
-$null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
-
-# Encerramento gracioso do servidor
-Write-Host "`n  🛑 Desligando servidores e liberando portas..." -ForegroundColor Yellow
-try {
-    if (-not $serverProcess.HasExited) {
-        Stop-Process -Id $serverProcess.Id -Force
-        Write-Host "     ✔ Servidor MediaMTX encerrado com sucesso." -ForegroundColor Green
+Write-Host "`n  [5/5] Opening DJI Stream Hub Dashboard..." -ForegroundColor Gray
+if (-not $Headless) {
+    try {
+        Start-Process "dashboard.html"
+        Write-Host "     [OK] Dashboard launched in default browser!" -ForegroundColor Green
+    } catch {
+        Write-Host "     [!!] Could not open automatically. Open 'dashboard.html' manually." -ForegroundColor Yellow
     }
-} catch {
-    Write-Host "     ✔ Servidor já estava inativo." -ForegroundColor Gray
+} else {
+    Write-Host "     [i] Headless mode: browser launch skipped. Open dashboard.html manually if needed." -ForegroundColor Gray
 }
 
-Write-Host "`n  ✨ Obrigado por voar com o DJI Stream Hub! Até a próxima." -ForegroundColor Green
-Start-Sleep -Seconds 2
+# ------------------------------------------------------------------------------
+# 5. CONNECTION SUMMARY
+# ------------------------------------------------------------------------------
+$rtmpUrl = "rtmp://${selectedIp}:1935/live/drone"
+Write-Host ""
+Write-Host " +------------------------------------------------------------+" -ForegroundColor Cyan
+Write-Host " |                 CONNECTION READY!                          |" -ForegroundColor Green
+Write-Host " +------------------------------------------------------------+" -ForegroundColor Cyan
+Write-Host " | Mode : $(if ($RouterMode) { 'Huawei B310s Router (192.168.8.x)  ' } else { 'Windows Mobile Hotspot              ' })         |" -ForegroundColor White
+Write-Host " | IP   : $selectedIp$('' * [Math]::Max(0, 52 - $selectedIp.Length))|" -ForegroundColor White
+Write-Host " +------------------------------------------------------------+" -ForegroundColor Cyan
+Write-Host " | RTMP URL for DJI Fly:                                      |" -ForegroundColor White
+Write-Host " | $rtmpUrl$('' * [Math]::Max(0, 60 - $rtmpUrl.Length))|" -ForegroundColor Yellow
+Write-Host " +------------------------------------------------------------+" -ForegroundColor Cyan
+Write-Host " | PID saved to mediamtx.pid | Stop: .\stop-stream.ps1       |" -ForegroundColor Gray
+Write-Host " +------------------------------------------------------------+" -ForegroundColor Cyan
+
+if (-not $Headless) {
+    Write-Host "`n  Keep this window open while flying. Press ANY KEY to shut down." -ForegroundColor Gray
+    $null = $Host.UI.RawUI.ReadKey("NoEcho,IncludeKeyDown")
+
+    Write-Host "`n  Shutting down..." -ForegroundColor Yellow
+    try {
+        if (-not $serverProcess.HasExited) {
+            Stop-Process -Id $serverProcess.Id -Force
+            Write-Host "     [OK] MediaMTX stopped." -ForegroundColor Green
+        }
+    } catch {
+        Write-Host "     [OK] Server was already inactive." -ForegroundColor Gray
+    }
+    if (Test-Path "mediamtx.pid") { Remove-Item "mediamtx.pid" -Force }
+    Write-Host "`n  Thanks for flying with DJI Stream Hub!" -ForegroundColor Green
+    Start-Sleep -Seconds 2
+} else {
+    Write-Host "`n  [Headless] Server running in background. Stop with: .\stop-stream.ps1" -ForegroundColor Cyan
+}
