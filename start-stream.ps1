@@ -61,10 +61,14 @@ if (-not $RouterMode) {
                 $manager = [Windows.Networking.NetworkOperators.NetworkOperatorTetheringManager]::CreateFromConnectionProfile($profile)
                 $config = $manager.GetCurrentAccessPointConfiguration()
                 $config.Ssid = "DJI-Stream-Hub"
-                $config.Passphrase = "djidrone123"
+                $hotspotPassphrase = $env:DJI_HOTSPOT_PASSPHRASE
+                if ([string]::IsNullOrWhiteSpace($hotspotPassphrase)) {
+                    throw "Set DJI_HOTSPOT_PASSPHRASE in your local environment before enabling Windows Hotspot."
+                }
+                $config.Passphrase = $hotspotPassphrase
                 $asyncOp = $manager.ConfigureAccessPointAsync($config)
                 while ($asyncOp.Status -eq "Started" -or $asyncOp.Status -eq 0) { Start-Sleep -Milliseconds 100 }
-                Write-Host "     [OK] Wi-Fi set: SSID 'DJI-Stream-Hub' | Password 'djidrone123'" -ForegroundColor Green
+                Write-Host "     [OK] Wi-Fi set: SSID 'DJI-Stream-Hub' | Password loaded from environment." -ForegroundColor Green
 
                 if ($manager.TetheringOperationalState -ne 1) {
                     $null = $manager.StartTetheringAsync()
